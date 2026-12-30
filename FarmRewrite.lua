@@ -65,6 +65,19 @@ local QUEST_BLACKLIST = {
 
 local WEAPON_TYPES = { "Melee", "Sword", "Blox Fruit" }
 local STAT_TYPES = { "Melee", "Defense", "Sword", "Gun", "Demon Fruit" }
+local MELEE_STYLES = {
+	{ label = "Black Leg", npcName = "Dark Step Teacher", args = { "BuyBlackLeg" } },
+	{ label = "Electro", npcName = "Mad Scientist", args = { "BuyElectro" } },
+	{ label = "Water Kung Fu", npcName = "Water Kung-fu Teacher", args = { "BuyFishmanKarate" } },
+	{ label = "Dragon Claw", npcName = "Sabi", args = { "BlackbeardReward", "DragonClaw", "2" } },
+	{ label = "Superhuman", npcName = "Martial Arts Master", args = { "BuySuperhuman" } },
+	{ label = "Death Step", npcName = "Phoeyu, the Reformed", args = { "BuyDeathStep" } },
+	{ label = "Sharkman Karate", npcName = "Sharkman Teacher", args = { "BuySharkmanKarate" } },
+	{ label = "Electric Claw", npcName = "Previous Hero", args = { "BuyElectricClaw" } },
+	{ label = "Dragon Talon", npcName = "Uzoth", args = { "BuyDragonTalon" } },
+	{ label = "Godhuman", npcName = "Ancient Monk", args = { "BuyGodhuman" } },
+	{ label = "Sanguine Art", npcName = "Shafi", args = { "BuySanguineArt" } }
+}
 
 local DEFAULT_CONFIG = {
 	enabled = true,
@@ -1090,6 +1103,146 @@ function Farm:stop()
 	self.movement:stop()
 end
 
+-- MeleeShop controller for locating fighting style NPCs and purchasing styles.
+local MeleeShop = {}
+MeleeShop.__index = MeleeShop
+
+---Create a new MeleeShop controller.
+---@param movement table
+---@param farm table
+---@return table
+function MeleeShop.new(movement, farm)
+	local self = setmetatable({}, MeleeShop)
+	self.movement = movement
+	self.farm = farm
+	self.localPlayer = playersService.LocalPlayer
+	self.npcManager = nil
+	self.buying = false
+	return self
+end
+
+---Find a fighting style NPC instance in workspace, ReplicatedStorage, or NPCManager.
+---@param npcName string
+---@return Instance?
+function MeleeShop:findNpc(npcName)
+	local character = self.localPlayer.Character
+	local hrp = character and character:FindFirstChild("HumanoidRootPart")
+	if not hrp then
+		return nil
+	end
+
+	local containers = {
+		workspace:FindFirstChild("NPCs"),
+		replicatedStorage:FindFirstChild("NPCs")
+	}
+
+	local closestNpc = nil
+	local closestDistance = math.huge
+
+	for _, container in ipairs(containers) do
+		if not container then
+			continue
+		end
+		for _, npc in ipairs(container:GetChildren()) do
+			if npc.Name == npcName and npc:FindFirstChild("HumanoidRootPart") then
+				local dist = (hrp.Position - npc.HumanoidRootPart.Position).Magnitude
+				if dist < closestDistance then
+					closestDistance = dist
+					closestNpc = npc
+				end
+			end
+		end
+	end
+
+	if closestNpc then
+		return closestNpc
+	end
+
+	if not self.npcManager then
+		local npcManagerModule = replicatedStorage:FindFirstChild("NPCManager")
+		if npcManagerModule then
+			self.npcManager = safeRequire(npcManagerModule)
+		end
+	end
+
+	if type(self.npcManager) == "table" and type(self.npcManager.getNPCsByName) == "function" then
+		local ok, list = pcall(self.npcManager.getNPCsByName, npcName)
+		if ok and type(list) == "table" and list[1] and list[1]._modelState then
+			return list[1]._modelState._instance
+		end
+	end
+
+	return nil
+end
+
+---Tween to the selected fighting style NPC and invoke the purchase remote.
+---@param styleInfo table
+function MeleeShop:buy(styleInfo)
+	if self.buying or not styleInfo then
+		return
+	end
+
+	self.buying = true
+	task.spawn(function()
+		local wasFarming = self.farm and self.farm.running
+		if wasFarming then
+			self.farm:stop()
+		end
+
+		local npc = self:findNpc(styleInfo.npcName)
+		local npcHrp = npc and npc:FindFirstChild("HumanoidRootPart")
+		if not npcHrp then
+			if self.farm then
+				self.farm.statusText = "NPC not found: " .. styleInfo.npcName
+			end
+			self.buying = false
+			if wasFarming then
+				self.farm:start()
+			end
+			return
+		end
+
+		self.movement.isFarming = true
+		if self.farm then
+			self.farm.statusText = "Buying: " .. styleInfo.label
+		end
+
+		local deadline = os.clock() + 30
+		while self.buying and os.clock() < deadline do
+			local character = self.localPlayer.Character
+			local hrp = character and character:FindFirstChild("HumanoidRootPart")
+			if not hrp then
+				break
+			end
+
+			local targetPos = npcHrp.Position
+			if (hrp.Position - targetPos).Magnitude < 10 then
+				local remotesFolder = replicatedStorage:FindFirstChild("Remotes")
+				local commRemote = remotesFolder and remotesFolder:FindFirstChild("CommF_")
+				if commRemote then
+					pcall(function()
+						commRemote:InvokeServer(table.unpack(styleInfo.args))
+					end)
+				end
+				break
+			end
+
+			self.movement:tryPortalWarp(targetPos)
+			self.movement:tweenTo(npcHrp.CFrame * CFrame.new(0, 4, 4))
+			task.wait(0.15)
+		end
+
+		self.movement:stop()
+		self.buying = false
+		if self.farm then
+			self.farm.statusText = "Bought: " .. styleInfo.label
+			if wasFarming then
+				self.farm:start()
+			end
+		end
+	end)
+end
+
 -- Menu controller for lightweight standalone ScreenGui.
 local Menu = {}
 Menu.__index = Menu
@@ -1134,14 +1287,16 @@ end
 ---@param config table
 ---@param movement table
 ---@param farm table
+---@param meleeShop table
 ---@param onDetach function
 ---@return table
-function Menu.new(maid, config, movement, farm, onDetach)
+function Menu.new(maid, config, movement, farm, meleeShop, onDetach)
 	local self = setmetatable({}, Menu)
 	self.maid = maid
 	self.config = config
 	self.movement = movement
 	self.farm = farm
+	self.meleeShop = meleeShop
 	self.onDetach = onDetach
 	self.screenGui = nil
 	return self
@@ -1284,8 +1439,8 @@ function Menu:build()
 	self.maid:GiveTask(screenGui)
 
 	local mainFrame = Instance.new("Frame")
-	mainFrame.Size = UDim2.new(0, 250, 0, 485)
-	mainFrame.Position = UDim2.new(0, 24, 0.5, -242)
+	mainFrame.Size = UDim2.new(0, 250, 0, 560)
+	mainFrame.Position = UDim2.new(0, 24, 0.5, -280)
 	mainFrame.BackgroundColor3 = COLOR_BG
 	mainFrame.BorderSizePixel = 0
 	mainFrame.Parent = screenGui
@@ -1402,6 +1557,38 @@ function Menu:build()
 		statBtn.Text = "Stat: " .. STAT_TYPES[statIndex]
 	end))
 
+	local meleeIndex = 1
+	local meleeBtn = Instance.new("TextButton")
+	meleeBtn.Size = UDim2.new(1, 0, 0, 30)
+	meleeBtn.BackgroundColor3 = COLOR_HEADER
+	meleeBtn.TextColor3 = COLOR_TEXT
+	meleeBtn.Font = Enum.Font.GothamMedium
+	meleeBtn.TextSize = 13
+	meleeBtn.Text = "Melee: " .. MELEE_STYLES[meleeIndex].label
+	meleeBtn.Parent = body
+	applyCorner(meleeBtn, 6)
+
+	self.maid:GiveTask(meleeBtn.MouseButton1Click:Connect(function()
+		meleeIndex = (meleeIndex % #MELEE_STYLES) + 1
+		meleeBtn.Text = "Melee: " .. MELEE_STYLES[meleeIndex].label
+	end))
+
+	local buyMeleeBtn = Instance.new("TextButton")
+	buyMeleeBtn.Size = UDim2.new(1, 0, 0, 30)
+	buyMeleeBtn.BackgroundColor3 = COLOR_ON
+	buyMeleeBtn.TextColor3 = COLOR_TEXT
+	buyMeleeBtn.Font = Enum.Font.GothamBold
+	buyMeleeBtn.TextSize = 13
+	buyMeleeBtn.Text = "Buy Selected Melee"
+	buyMeleeBtn.Parent = body
+	applyCorner(buyMeleeBtn, 6)
+
+	self.maid:GiveTask(buyMeleeBtn.MouseButton1Click:Connect(function()
+		if self.meleeShop then
+			self.meleeShop:buy(MELEE_STYLES[meleeIndex])
+		end
+	end))
+
 	self:addStepper(body, "Tween Speed", self.config.tweenSpeed, 25, 100, 600, function(val)
 		self.config.tweenSpeed = val
 		self.movement.tweenSpeed = val
@@ -1445,10 +1632,15 @@ local movementController = nil
 local questTracker = nil
 local fastAttackController = nil
 local farmController = nil
+local meleeShopController = nil
 local menuController = nil
 
 ---Detach and clean up all active loops and connections.
 function FarmHub.detach()
+	if meleeShopController then
+		meleeShopController.buying = false
+		meleeShopController = nil
+	end
 	if farmController then
 		farmController:stop()
 		farmController = nil
@@ -1463,7 +1655,7 @@ function FarmHub.detach()
 	hubMaid:DoCleaning()
 end
 
----Initialize movement, quest tracker, fast attack, farm, and menu modules.
+---Initialize movement, quest tracker, fast attack, farm, melee shop, and menu modules.
 local function initializeScript()
 	if shared.FarmHub then
 		shared.FarmHub.detach()
@@ -1485,11 +1677,12 @@ local function initializeScript()
 	fastAttackController = FastAttack.new(hubMaid, DEFAULT_CONFIG)
 	fastAttackController:start()
 	farmController = Farm.new(hubMaid, movementController, questTracker, fastAttackController, DEFAULT_CONFIG)
+	meleeShopController = MeleeShop.new(movementController, farmController)
 	if DEFAULT_CONFIG.enabled then
 		farmController:start()
 	end
 
-	menuController = Menu.new(hubMaid, DEFAULT_CONFIG, movementController, farmController, FarmHub.detach)
+	menuController = Menu.new(hubMaid, DEFAULT_CONFIG, movementController, farmController, meleeShopController, FarmHub.detach)
 	menuController:build()
 end
 
