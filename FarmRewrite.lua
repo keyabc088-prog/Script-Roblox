@@ -1255,22 +1255,32 @@ local COLOR_OFF = Color3.fromRGB(55, 60, 74)
 local COLOR_DANGER = Color3.fromRGB(190, 56, 56)
 local COLOR_TEXT = Color3.fromRGB(238, 240, 245)
 
----Resolve the safest parent container for ScreenGui.
----@return Instance
-local function getGuiParent()
+---Safely mount a ScreenGui to gethui, CoreGui, or PlayerGui with pcall fallback.
+---@param screenGui ScreenGui
+local function mountGui(screenGui)
+	local candidates = {}
+
 	if gethui then
 		local ok, hui = pcall(gethui)
-		if ok and hui then
-			return hui
+		if ok and typeof(hui) == "Instance" then
+			table.insert(candidates, hui)
 		end
 	end
-	local ok = pcall(function()
-		return coreGui.Name
-	end)
-	if ok then
-		return coreGui
+
+	table.insert(candidates, coreGui)
+
+	local playerGui = playersService.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		or playersService.LocalPlayer:WaitForChild("PlayerGui")
+	table.insert(candidates, playerGui)
+
+	for _, parent in ipairs(candidates) do
+		local ok = pcall(function()
+			screenGui.Parent = parent
+		end)
+		if ok and screenGui.Parent == parent then
+			return
+		end
 	end
-	return playersService.LocalPlayer:WaitForChild("PlayerGui")
 end
 
 ---Add rounded corners to a GuiObject.
@@ -1434,7 +1444,7 @@ function Menu:build()
 	screenGui.Name = "FarmRewriteUI"
 	screenGui.ResetOnSpawn = false
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-	screenGui.Parent = getGuiParent()
+	mountGui(screenGui)
 	self.screenGui = screenGui
 	self.maid:GiveTask(screenGui)
 
