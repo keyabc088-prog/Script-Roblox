@@ -1206,14 +1206,28 @@ function FastAttack:perform()
 	if self.config.fastAttack and self.registerAttack and self.registerHit then
 		self:refreshSeed()
 		local hits, primaryPart = self:collectHits(hrp.Position)
-		if #hits == 0 or not primaryPart then
+		local totalTargets = #hits
+		if totalTargets == 0 or not primaryPart then
 			return
 		end
 
-		local attackToken = tostring(self.localPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
+		-- Separate primary target from secondary AOE list (no duplicate).
+		local primaryEntry = table.remove(hits, 1)
+		primaryPart = primaryEntry and primaryEntry[2] or primaryPart
+
+		if self.console and (now - (self.lastHitLog or 0)) >= 2 then
+			self.lastHitLog = now
+			self.console:info(string.format(
+				"FastAttack | targets=%d | secondary=%d | hidden=%s",
+				totalTargets,
+				#hits,
+				tostring(self.hiddenRemote ~= nil and self.netSeed ~= nil)
+			))
+		end
+
 		pcall(function()
-			self.registerAttack:FireServer()
-			self.registerHit:FireServer(primaryPart, hits, {}, attackToken)
+			self.registerAttack:FireServer(0)
+			self.registerHit:FireServer(primaryPart, hits)
 		end)
 
 		if self.hiddenRemote and self.hiddenRemoteId and self.netSeed then
@@ -1942,7 +1956,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v13  [RightShift]"
+	header.Text = "Kaitun Auto v14  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
