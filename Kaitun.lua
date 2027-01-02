@@ -1138,12 +1138,13 @@ function FastAttack:getHitPart(enemy)
 	return enemy:FindFirstChildWhichIsA("BasePart")
 end
 
----Collect all BaseParts of alive enemies within attackRange for a full AOE hit payload.
+---Collect exactly one hit entry per alive enemy within attackRange for clean AOE registration.
 ---@param origin Vector3
 ---@return table, BasePart?
 function FastAttack:collectHits(origin)
 	local enemiesFolder = workspace:FindFirstChild("Enemies")
 	local hits = {}
+	local seen = {}
 	local primaryPart = nil
 	if not enemiesFolder then
 		return hits, nil
@@ -1151,6 +1152,10 @@ function FastAttack:collectHits(origin)
 
 	local maxRange = self.config.attackRange or DEFAULT_ATTACK_RANGE
 	for _, enemy in ipairs(enemiesFolder:GetChildren()) do
+		if seen[enemy] then
+			continue
+		end
+
 		local enemyHrp = enemy:FindFirstChild("HumanoidRootPart")
 		local enemyHumanoid = enemy:FindFirstChildOfClass("Humanoid")
 		if not (enemyHrp and enemyHumanoid and enemyHumanoid.Health > 0) then
@@ -1158,14 +1163,12 @@ function FastAttack:collectHits(origin)
 		end
 
 		if (enemyHrp.Position - origin).Magnitude <= maxRange then
+			local hitPart = self:getHitPart(enemy) or enemyHrp
+			seen[enemy] = true
 			if not primaryPart then
-				primaryPart = enemy:FindFirstChild("Head") or enemyHrp
+				primaryPart = hitPart
 			end
-			for _, child in ipairs(enemy:GetChildren()) do
-				if child:IsA("BasePart") then
-					hits[#hits + 1] = { enemy, child }
-				end
-			end
+			hits[#hits + 1] = { enemy, hitPart }
 		end
 	end
 
@@ -1939,7 +1942,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v12  [RightShift]"
+	header.Text = "Kaitun Auto v13  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
