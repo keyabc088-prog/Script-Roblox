@@ -847,18 +847,20 @@ end
 
 ---Start the given quest via CommF_ remote.
 ---@param questInfo table
+---@return boolean, any
 function QuestTracker:startQuest(questInfo)
 	local commRemote = getCommRemote()
 	if not (commRemote and questInfo) then
-		return
+		return false, "no_remote"
 	end
-	local ok = pcall(function()
-		commRemote:InvokeServer("StartQuest", questInfo.nameQuest, questInfo.id)
+	local ok, result = pcall(function()
+		return commRemote:InvokeServer("StartQuest", questInfo.nameQuest, questInfo.id)
 	end)
 	if ok then
 		self.acceptedQuestKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
 		self.lastQuestStart = os.clock()
 	end
+	return ok, result
 end
 
 ---Resolve the currently visible quest from the UI title against Quests data.
@@ -1648,10 +1650,11 @@ function KaitunController:start()
 						local hrp = character and character:FindFirstChild("HumanoidRootPart")
 						local npcCFrame = self.questTracker:findQuestNpcCFrame(questInfo.nameQuest)
 
-						if hrp and npcCFrame and (hrp.Position - npcCFrame.Position).Magnitude > NPC_INTERACT_DISTANCE then
+						local distToNpc = (hrp and npcCFrame) and (hrp.Position - npcCFrame.Position).Magnitude or math.huge
+						if hrp and npcCFrame and distToNpc > NPC_INTERACT_DISTANCE then
 							self:setStatus("Going to NPC: " .. questInfo.nameQuest)
 							self.movement:tryPortalWarp(npcCFrame.Position)
-							self.movement:tweenTo(npcCFrame * CFrame.new(0, 5, 0))
+							self.movement:tweenTo(npcCFrame * CFrame.new(0, 3, 0))
 							task.wait(LOOP_INTERVAL)
 							continue
 						end
@@ -1662,15 +1665,29 @@ function KaitunController:start()
 							continue
 						end
 
+						-- Snap right onto the NPC and stop moving before invoking StartQuest.
+						if hrp then
+							self.movement:stopTween()
+							hrp.CFrame = npcCFrame * CFrame.new(0, 3, 0)
+							task.wait(0.2)
+						end
+
 						self:setStatus("Taking Quest: " .. questInfo.mob .. " (" .. questInfo.nameQuest .. " #" .. tostring(questInfo.id) .. ")")
-						self.questTracker:startQuest(questInfo)
+						local okStart, startRes = self.questTracker:startQuest(questInfo)
 						task.wait(0.5)
 						if self.questTracker:isQuestFrameVisible() then
 							self.activeQuestInfo = questInfo
 						else
-							-- Server rejected StartQuest (too far / not eligible): back off before retrying.
+							-- Server rejected StartQuest: log exact distance & response, back off before retrying.
 							if self.console then
-								self.console:warn("StartQuest did not open Quest UI for " .. questInfo.nameQuest)
+								self.console:warn(string.format(
+									"StartQuest failed (%s #%s) | dist=%.1f | ok=%s | res=%s",
+									tostring(questInfo.nameQuest),
+									tostring(questInfo.id),
+									distToNpc,
+									tostring(okStart),
+									tostring(startRes)
+								))
 							end
 							task.wait(1)
 						end
@@ -1821,7 +1838,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v8  [RightShift]"
+	header.Text = "Kaitun Auto v9  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
