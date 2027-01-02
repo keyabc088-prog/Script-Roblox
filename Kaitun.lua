@@ -1205,44 +1205,48 @@ function FastAttack:perform()
 
 	if self.config.fastAttack and self.registerAttack and self.registerHit then
 		self:refreshSeed()
-		local hits, primaryPart = self:collectHits(hrp.Position)
+		local hits = self:collectHits(hrp.Position)
 		local totalTargets = #hits
-		if totalTargets == 0 or not primaryPart then
+		if totalTargets == 0 then
 			return
 		end
-
-		-- Separate primary target from secondary AOE list (no duplicate).
-		local primaryEntry = table.remove(hits, 1)
-		primaryPart = primaryEntry and primaryEntry[2] or primaryPart
 
 		if self.console and (now - (self.lastHitLog or 0)) >= 2 then
 			self.lastHitLog = now
 			self.console:info(string.format(
-				"FastAttack | targets=%d | secondary=%d | hidden=%s",
+				"FastAttack | targets=%d | hidden=%s",
 				totalTargets,
-				#hits,
 				tostring(self.hiddenRemote ~= nil and self.netSeed ~= nil)
 			))
 		end
 
-		pcall(function()
-			self.registerAttack:FireServer(0)
-			self.registerHit:FireServer(primaryPart, hits)
-		end)
-
+		local xorKey = math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1
+		local encodedName = nil
 		if self.hiddenRemote and self.hiddenRemoteId and self.netSeed then
-			pcall(function()
-				local xorKey = math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1
-				local encodedName = string.gsub("RE/RegisterHit", ".", function(ch)
-					return string.char(bit32.bxor(string.byte(ch), xorKey))
-				end)
-				self.hiddenRemote:FireServer(
-					encodedName,
-					bit32.bxor(self.hiddenRemoteId + 909090, self.netSeed * 2),
-					primaryPart,
-					hits
-				)
+			encodedName = string.gsub("RE/RegisterHit", ".", function(ch)
+				return string.char(bit32.bxor(string.byte(ch), xorKey))
 			end)
+		end
+
+		-- Fire RegisterHit with each grouped mob as primaryPart so all grouped mobs take damage together.
+		local maxBurst = math.min(totalTargets, 5)
+		for index = 1, maxBurst do
+			local targetPart = hits[index][2]
+			pcall(function()
+				self.registerAttack:FireServer(0)
+				self.registerHit:FireServer(targetPart, hits)
+			end)
+
+			if encodedName then
+				pcall(function()
+					self.hiddenRemote:FireServer(
+						encodedName,
+						bit32.bxor(self.hiddenRemoteId + 909090, self.netSeed * 2),
+						targetPart,
+						hits
+					)
+				end)
+			end
 		end
 		return
 	end
@@ -1956,7 +1960,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v14  [RightShift]"
+	header.Text = "Kaitun Auto v15  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
@@ -2133,7 +2137,7 @@ local function initializeScript()
 
 	consoleController = ConsoleUI.new(hubMaid)
 	consoleController:build()
-	consoleController:info("Kaitun Auto v8 started | Sea " .. tostring(getCurrentSea()) .. " | PlaceId " .. tostring(game.PlaceId))
+	consoleController:info("Kaitun Auto v15 started | Sea " .. tostring(getCurrentSea()) .. " | PlaceId " .. tostring(game.PlaceId))
 
 	ensureTeamSelected(DEFAULT_CONFIG.team)
 
