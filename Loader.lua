@@ -1,10 +1,15 @@
 -- Check for table that is shared between executions.
 if not shared then
-	return warn("No shared, no script.")
+	return warn("[Loader] No shared table available.")
 end
 
 -- Constants.
-local SCRIPT_URL = "https://raw.githubusercontent.com/keyabc088-prog/Script-Roblox/main/FarmRewrite.lua"
+local TARGET_SCRIPT = "Kaitun.lua"
+local LOCAL_PATHS = {
+	TARGET_SCRIPT,
+	"Script-Roblox/" .. TARGET_SCRIPT
+}
+local REMOTE_URL = "https://raw.githubusercontent.com/keyabc088-prog/Script-Roblox/main/" .. TARGET_SCRIPT
 local SUPPORTED_PLACE_IDS = {
 	[2753915549] = true, -- Sea 1
 	[85211729168715] = true, -- Sea 1 (alt)
@@ -14,49 +19,102 @@ local SUPPORTED_PLACE_IDS = {
 	[100117331123089] = true -- Sea 3 (alt)
 }
 
----Fetch remote source using the executor's custom request function.
----@param url string
----@return string?
-local function fetchSource(url)
-	local httpRequest = request or http_request or (syn and syn.request) or (http and http.request)
-	if type(httpRequest) ~= "function" then
-		error("Custom request function is not available.")
+-- State.
+local currentStage = "Init"
+
+---Log a stage-tagged error with traceback so failures are easy to pinpoint.
+---@param stage string
+---@param detail any
+local function reportFailure(stage, detail)
+	warn("========== [Loader ERROR] ==========")
+	warn("Stage   :", stage)
+	warn("Target  :", TARGET_SCRIPT)
+	warn("PlaceId :", tostring(game.PlaceId))
+	warn("Error   :", tostring(detail))
+	warn("Trace   :\n" .. debug.traceback("", 2))
+	warn("====================================")
+end
+
+---Try reading the script from local workspace files first.
+---@return string?, string?
+local function tryReadLocal()
+	if type(isfile) ~= "function" or type(readfile) ~= "function" then
+		return nil, nil
 	end
 
-	local response = httpRequest({
+	for _, path in ipairs(LOCAL_PATHS) do
+		local okExists, exists = pcall(isfile, path)
+		if okExists and exists then
+			local okRead, content = pcall(readfile, path)
+			if okRead and type(content) == "string" and #content > 0 then
+				return content, "local:" .. path
+			end
+		end
+	end
+
+	return nil, nil
+end
+
+---Fetch remote source using the executor's custom request function.
+---@param url string
+---@return string
+local function fetchRemoteSource(url)
+	local httpRequest = request or http_request or (syn and syn.request) or (http and http.request)
+	if type(httpRequest) ~= "function" then
+		error("No custom HTTP request function found on this executor.")
+	end
+
+	local ok, response = pcall(httpRequest, {
 		Url = url,
 		Method = "GET"
 	})
 
-	if not response or response.StatusCode ~= 200 or type(response.Body) ~= "string" then
-		error("Failed to fetch script (status: " .. tostring(response and response.StatusCode) .. ").")
+	if not ok then
+		error("HTTP request threw an error: " .. tostring(response))
+	end
+	if type(response) ~= "table" then
+		error("HTTP request returned invalid response type: " .. typeof(response))
+	end
+	if response.StatusCode ~= 200 then
+		error("HTTP status " .. tostring(response.StatusCode) .. " for " .. url)
+	end
+	if type(response.Body) ~= "string" or #response.Body == 0 then
+		error("HTTP response body is empty for " .. url)
 	end
 
 	return response.Body
 end
 
----Validate PlaceId, download, and execute the remote script.
-local function loadMainScript()
+---Validate PlaceId, load source (local or remote), compile, and execute.
+local function runLoader()
+	currentStage = "1_PlaceIdCheck"
 	if not SUPPORTED_PLACE_IDS[game.PlaceId] then
-		return warn("Unsupported PlaceId:", game.PlaceId)
+		return warn("[Loader] Unsupported PlaceId:", game.PlaceId)
 	end
 
-	local source = fetchSource(SCRIPT_URL)
-	local chunk, compileError = loadstring(source)
+	currentStage = "2_FetchSource"
+	local source, origin = tryReadLocal()
+	if not source then
+		source = fetchRemoteSource(REMOTE_URL)
+		origin = "remote:" .. REMOTE_URL
+	end
+
+	currentStage = "3_Compile(" .. origin .. ")"
+	local chunk, compileError = loadstring(source, "@" .. TARGET_SCRIPT)
 	if not chunk then
-		error("Compile error: " .. tostring(compileError))
+		error("Syntax/Compile error: " .. tostring(compileError))
 	end
 
+	currentStage = "4_Runtime(" .. origin .. ")"
 	chunk()
+	print("[Loader] Loaded " .. TARGET_SCRIPT .. " successfully from " .. origin)
 end
 
----This is called when loading fails.
+---Error handler for xpcall.
 ---@param errorMessage string
-local function onLoadError(errorMessage)
-	warn("Loader failed.")
-	warn(errorMessage)
-	warn(debug.traceback())
+local function onLoaderError(errorMessage)
+	reportFailure(currentStage, errorMessage)
 end
 
--- Safely fetch and run the main script.
-xpcall(loadMainScript, onLoadError)
+-- Execute with full stage + traceback diagnostics.
+xpcall(runLoader, onLoaderError)

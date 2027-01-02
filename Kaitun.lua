@@ -829,9 +829,28 @@ function KaitunController.new(maid, movement, questTracker, config)
 	self.lastStatsCheck = 0
 	self.lastSeaCheck = 0
 	self.lastMeleeCheck = 0
+	self.lastSimRadiusSet = 0
 	self.statusText = "Initializing..."
 	self.meleeStatusText = "Scanning..."
 	return self
+end
+
+---Expand SimulationRadius so the client retains network ownership when bringing mobs.
+function KaitunController:setSimulationRadius()
+	local now = os.clock()
+	if now - self.lastSimRadiusSet < 1 then
+		return
+	end
+	self.lastSimRadiusSet = now
+
+	if setscriptable then
+		pcall(setscriptable, self.localPlayer, "SimulationRadius", true)
+	end
+	if sethiddenproperty then
+		pcall(sethiddenproperty, self.localPlayer, "SimulationRadius", math.huge)
+	elseif setsimulationradius then
+		pcall(setsimulationradius, math.huge)
+	end
 end
 
 ---Redeem known 2x EXP codes once at startup.
@@ -1171,6 +1190,8 @@ function KaitunController:bringMobs(target)
 	if (hrp.Position - targetHrp.Position).Magnitude > 60 then
 		return
 	end
+
+	self:setSimulationRadius()
 
 	local anchorCFrame = targetHrp.CFrame
 	local maxRange = self.config.bringMobRange or DEFAULT_BRING_RANGE
