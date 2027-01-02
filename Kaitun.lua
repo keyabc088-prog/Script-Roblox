@@ -1033,11 +1033,62 @@ function FastAttack.new(maid, config)
 	self.localPlayer = playersService.LocalPlayer
 	self.registerAttack = nil
 	self.registerHit = nil
+	self.hiddenRemote = nil
+	self.hiddenRemoteId = nil
+	self.netSeed = nil
+	self.seedFetching = false
+	self.lastSeedTime = 0
 	self.lastAttackTime = 0
 	self.lastRemoteRetry = 0
 	self.console = nil
 	self:loadRemotes()
+	self:discoverHiddenRemote()
 	return self
+end
+
+---Discover the Blox Fruits v31 hidden combat RemoteEvent (with Id attribute).
+function FastAttack:discoverHiddenRemote()
+	local folders = { "Util", "Common", "Remotes", "Assets", "FX" }
+	local function inspectChild(child)
+		if child:IsA("RemoteEvent") and child:GetAttribute("Id") then
+			self.hiddenRemote = child
+			self.hiddenRemoteId = child:GetAttribute("Id")
+		end
+	end
+
+	for _, folderName in ipairs(folders) do
+		local folder = replicatedStorage:FindFirstChild(folderName)
+		if folder then
+			for _, child in ipairs(folder:GetChildren()) do
+				inspectChild(child)
+			end
+			self.maid:GiveTask(folder.ChildAdded:Connect(inspectChild))
+		end
+	end
+end
+
+---Refresh the Net seed every 5 seconds for hidden remote XOR encoding.
+function FastAttack:refreshSeed()
+	if self.seedFetching or (os.clock() - self.lastSeedTime) < 5 then
+		return
+	end
+
+	local modulesFolder = replicatedStorage:FindFirstChild("Modules")
+	local netModule = modulesFolder and modulesFolder:FindFirstChild("Net")
+	local seedRemote = netModule and netModule:FindFirstChild("seed")
+	if not seedRemote then
+		return
+	end
+
+	self.seedFetching = true
+	task.spawn(function()
+		local ok, result = pcall(seedRemote.InvokeServer, seedRemote)
+		if ok and result then
+			self.netSeed = result
+		end
+		self.lastSeedTime = os.clock()
+		self.seedFetching = false
+	end)
 end
 
 ---Start an independent Heartbeat loop for FastAttack.
@@ -1087,14 +1138,15 @@ function FastAttack:getHitPart(enemy)
 	return enemy:FindFirstChildWhichIsA("BasePart")
 end
 
----Collect all alive enemies within attackRange for an AOE hit payload.
+---Collect all BaseParts of alive enemies within attackRange for a full AOE hit payload.
 ---@param origin Vector3
----@return table
+---@return table, BasePart?
 function FastAttack:collectHits(origin)
 	local enemiesFolder = workspace:FindFirstChild("Enemies")
 	local hits = {}
+	local primaryPart = nil
 	if not enemiesFolder then
-		return hits
+		return hits, nil
 	end
 
 	local maxRange = self.config.attackRange or DEFAULT_ATTACK_RANGE
@@ -1106,14 +1158,18 @@ function FastAttack:collectHits(origin)
 		end
 
 		if (enemyHrp.Position - origin).Magnitude <= maxRange then
-			local hitPart = self:getHitPart(enemy)
-			if hitPart then
-				table.insert(hits, { enemy, hitPart })
+			if not primaryPart then
+				primaryPart = enemy:FindFirstChild("Head") or enemyHrp
+			end
+			for _, child in ipairs(enemy:GetChildren()) do
+				if child:IsA("BasePart") then
+					hits[#hits + 1] = { enemy, child }
+				end
 			end
 		end
 	end
 
-	return hits
+	return hits, primaryPart
 end
 
 ---Execute a fast AOE attack via Net remotes.
@@ -1145,17 +1201,32 @@ function FastAttack:perform()
 	end
 
 	if self.config.fastAttack and self.registerAttack and self.registerHit then
-		local hits = self:collectHits(hrp.Position)
-		if #hits == 0 then
+		self:refreshSeed()
+		local hits, primaryPart = self:collectHits(hrp.Position)
+		if #hits == 0 or not primaryPart then
 			return
 		end
 
-		local primaryPart = hits[1][2]
 		local attackToken = tostring(self.localPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
 		pcall(function()
 			self.registerAttack:FireServer()
 			self.registerHit:FireServer(primaryPart, hits, {}, attackToken)
 		end)
+
+		if self.hiddenRemote and self.hiddenRemoteId and self.netSeed then
+			pcall(function()
+				local xorKey = math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1
+				local encodedName = string.gsub("RE/RegisterHit", ".", function(ch)
+					return string.char(bit32.bxor(string.byte(ch), xorKey))
+				end)
+				self.hiddenRemote:FireServer(
+					encodedName,
+					bit32.bxor(self.hiddenRemoteId + 909090, self.netSeed * 2),
+					primaryPart,
+					hits
+				)
+			end)
+		end
 		return
 	end
 
@@ -1868,7 +1939,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v11  [RightShift]"
+	header.Text = "Kaitun Auto v12  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
