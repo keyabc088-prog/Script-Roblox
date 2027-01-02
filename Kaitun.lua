@@ -21,7 +21,7 @@ local DEFAULT_BRING_COUNT = 4
 local DEFAULT_ATTACK_RANGE = 80
 local DEFAULT_ATTACK_DELAY = 0.05
 local LOOP_INTERVAL = 0.1
-local NPC_INTERACT_DISTANCE = 50
+local NPC_INTERACT_DISTANCE = 10
 local PORTAL_MIN_SAVINGS = 1000
 local TARGET_STYLE_MASTERY = 400
 local MAX_STAT_LEVEL = 2600
@@ -599,26 +599,83 @@ function QuestTracker:startQuest(questInfo)
 	end
 end
 
+---Resolve the currently visible quest from the UI title against Quests data.
+---@return table?
+function QuestTracker:getActiveQuestFromUI()
+	local playerGui = self.localPlayer:FindFirstChild("PlayerGui")
+	local mainGui = playerGui and playerGui:FindFirstChild("Main")
+	local questFrame = mainGui and mainGui:FindFirstChild("Quest")
+	local container = questFrame and questFrame:FindFirstChild("Container")
+	local titleLabel = container and container:FindFirstChild("QuestTitle") and container.QuestTitle:FindFirstChild("Title")
+	local titleText = titleLabel and titleLabel.Text
+	if type(titleText) ~= "string" or not self.questsData then
+		return nil
+	end
+
+	for questName, questList in pairs(self.questsData) do
+		if table.find(QUEST_BLACKLIST, questName) or type(questList) ~= "table" then
+			continue
+		end
+		for questId, questInfo in pairs(questList) do
+			if type(questInfo) ~= "table" or type(questInfo.Task) ~= "table" then
+				continue
+			end
+			for mobKey in pairs(questInfo.Task) do
+				local mobName = string.gsub(mobKey, "_", " ")
+				if mobName ~= "" and string.find(titleText, mobName, 1, true) then
+					return { mob = mobName, nameQuest = questName, id = questId }
+				end
+			end
+		end
+	end
+
+	return nil
+end
+
 ---Find the Quest Giver NPC CFrame from GuideModule.Data.NPCList.
 ---@param questName string
 ---@return CFrame?
 function QuestTracker:findQuestNpcCFrame(questName)
-	if not (self.guideData and self.guideData.Data and self.guideData.Data.NPCList) then
+	local data = self.guideData and self.guideData.Data
+	if not data then
 		return nil
 	end
 
-	for npcKey, npcInfo in pairs(self.guideData.Data.NPCList) do
-		if type(npcInfo) == "table" and npcInfo.InternalQuestName == questName then
-			if typeof(npcKey) == "CFrame" then
-				return npcKey
-			elseif typeof(npcKey) == "Vector3" then
-				return CFrame.new(npcKey)
-			elseif typeof(npcKey) == "Instance" then
-				if npcKey:IsA("BasePart") then
-					return npcKey.CFrame
-				elseif npcKey:IsA("Model") then
-					return npcKey:GetPivot()
+	-- Real GuideModule stores Position inside each NPCList entry; keys are NPC names.
+	local npcList = data.NPCList
+	if npcList then
+		for npcKey, npcInfo in pairs(npcList) do
+			if type(npcInfo) == "table" and npcInfo.InternalQuestName == questName then
+				local pos = npcInfo.Position
+				if typeof(pos) == "Vector3" then
+					return CFrame.new(pos)
+				elseif typeof(pos) == "CFrame" then
+					return pos
 				end
+				if typeof(npcKey) == "CFrame" then
+					return npcKey
+				elseif typeof(npcKey) == "Vector3" then
+					return CFrame.new(npcKey)
+				elseif typeof(npcKey) == "Instance" then
+					if npcKey:IsA("BasePart") then
+						return npcKey.CFrame
+					elseif npcKey:IsA("Model") then
+						return npcKey:GetPivot()
+					end
+				end
+			end
+		end
+	end
+
+	-- Fallback: questName -> NPC name mapping, then resolve the live NPC model.
+	local npcName = data.NPCs and data.NPCs[questName]
+	if type(npcName) == "string" then
+		local containers = { workspace:FindFirstChild("NPCs"), replicatedStorage:FindFirstChild("NPCs") }
+		for _, container in ipairs(containers) do
+			local npc = container and container:FindFirstChild(npcName)
+			local hrp = npc and npc:FindFirstChild("HumanoidRootPart")
+			if hrp then
+				return hrp.CFrame
 			end
 		end
 	end
@@ -1295,11 +1352,11 @@ function KaitunController:start()
 				local questVisible = self.questTracker:isQuestFrameVisible()
 
 				-- Always finish the currently active quest before switching to a new one.
-				if questVisible and self.activeQuestInfo then
-					questInfo = self.activeQuestInfo
-				elseif questVisible and not self.activeQuestInfo then
-					-- Adopt an already-open quest on startup.
-					self.activeQuestInfo = self.questTracker:getQuestForLevel()
+				if questVisible then
+					if not self.activeQuestInfo then
+						-- Adopt the quest actually shown in the UI, not blindly the level-optimal one.
+						self.activeQuestInfo = self.questTracker:getActiveQuestFromUI() or self.questTracker:getQuestForLevel()
+					end
 					questInfo = self.activeQuestInfo
 				else
 					-- Quest is finished (or none active): resolve the latest quest for current level.
@@ -1324,10 +1381,21 @@ function KaitunController:start()
 							continue
 						end
 
+						if not npcCFrame then
+							self.statusText = "Missing NPC data: " .. questInfo.nameQuest
+							task.wait(1)
+							continue
+						end
+
 						self.statusText = "Taking Quest: " .. questInfo.mob
 						self.questTracker:startQuest(questInfo)
-						self.activeQuestInfo = questInfo
 						task.wait(0.5)
+						if self.questTracker:isQuestFrameVisible() then
+							self.activeQuestInfo = questInfo
+						else
+							-- Server rejected StartQuest (too far / not eligible): back off before retrying.
+							task.wait(1)
+						end
 					end
 				end
 
