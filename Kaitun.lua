@@ -207,6 +207,268 @@ function Maid:DoCleaning()
 	end
 end
 
+-- ConsoleUI for real-time timestamped debug logging inside the game.
+local ConsoleUI = {}
+ConsoleUI.__index = ConsoleUI
+
+local MAX_CONSOLE_LINES = 150
+local CONSOLE_BG = Color3.fromRGB(15, 18, 25)
+local CONSOLE_HEADER = Color3.fromRGB(22, 26, 36)
+local CONSOLE_BORDER = Color3.fromRGB(205, 145, 55)
+local CONSOLE_INFO = Color3.fromRGB(225, 230, 240)
+local CONSOLE_WARN = Color3.fromRGB(245, 195, 70)
+local CONSOLE_ERR = Color3.fromRGB(240, 85, 85)
+
+---Create a new ConsoleUI instance.
+---@param maid table
+---@return table
+function ConsoleUI.new(maid)
+	local self = setmetatable({}, ConsoleUI)
+	self.maid = maid
+	self.logs = {}
+	self.labels = {}
+	self.screenGui = nil
+	self.scrollFrame = nil
+	self.mainFrame = nil
+	self.minimized = false
+	self.expandedSize = UDim2.new(0, 440, 0, 260)
+	return self
+end
+
+---Mount a ScreenGui safely with pcall fallback.
+---@param screenGui ScreenGui
+local function mountConsoleGui(screenGui)
+	local candidates = {}
+	if gethui then
+		local ok, hui = pcall(gethui)
+		if ok and typeof(hui) == "Instance" then
+			table.insert(candidates, hui)
+		end
+	end
+	table.insert(candidates, coreGui)
+	local playerGui = playersService.LocalPlayer:FindFirstChildOfClass("PlayerGui")
+		or playersService.LocalPlayer:WaitForChild("PlayerGui")
+	table.insert(candidates, playerGui)
+
+	for _, parent in ipairs(candidates) do
+		local ok = pcall(function()
+			screenGui.Parent = parent
+		end)
+		if ok and screenGui.Parent == parent then
+			return
+		end
+	end
+end
+
+---Build and mount the Console ScreenGui.
+function ConsoleUI:build()
+	local screenGui = Instance.new("ScreenGui")
+	screenGui.Name = "KaitunConsoleUI"
+	screenGui.AutoLocalize = false
+	screenGui.ResetOnSpawn = false
+	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	mountConsoleGui(screenGui)
+	self.screenGui = screenGui
+	self.maid:GiveTask(screenGui)
+
+	local mainFrame = Instance.new("Frame")
+	mainFrame.Size = self.expandedSize
+	mainFrame.Position = UDim2.new(1, -460, 1, -280)
+	mainFrame.BackgroundColor3 = CONSOLE_BG
+	mainFrame.BorderSizePixel = 0
+	mainFrame.Parent = screenGui
+	self.mainFrame = mainFrame
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 8)
+	corner.Parent = mainFrame
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = CONSOLE_BORDER
+	stroke.Thickness = 1.5
+	stroke.Parent = mainFrame
+
+	local header = Instance.new("Frame")
+	header.Size = UDim2.new(1, 0, 0, 30)
+	header.BackgroundColor3 = CONSOLE_HEADER
+	header.BorderSizePixel = 0
+	header.Parent = mainFrame
+
+	local headerCorner = Instance.new("UICorner")
+	headerCorner.CornerRadius = UDim.new(0, 8)
+	headerCorner.Parent = header
+
+	local title = Instance.new("TextLabel")
+	title.Size = UDim2.new(1, -170, 1, 0)
+	title.Position = UDim2.new(0, 10, 0, 0)
+	title.BackgroundTransparency = 1
+	title.TextXAlignment = Enum.TextXAlignment.Left
+	title.TextColor3 = CONSOLE_BORDER
+	title.Font = Enum.Font.GothamBold
+	title.TextSize = 13
+	title.Text = "Kaitun • Console"
+	title.Parent = header
+
+	-- Dragging support on header.
+	local dragging = false
+	local dragStart = nil
+	local startPos = nil
+	self.maid:GiveTask(header.InputBegan:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = true
+			dragStart = input.Position
+			startPos = mainFrame.Position
+		end
+	end))
+	self.maid:GiveTask(userInputService.InputChanged:Connect(function(input)
+		if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+			local delta = input.Position - dragStart
+			mainFrame.Position = UDim2.new(
+				startPos.X.Scale,
+				startPos.X.Offset + delta.X,
+				startPos.Y.Scale,
+				startPos.Y.Offset + delta.Y
+			)
+		end
+	end))
+	self.maid:GiveTask(userInputService.InputEnded:Connect(function(input)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 then
+			dragging = false
+		end
+	end))
+
+	local function makeHeaderBtn(text, width, offsetRight, bgColor, onClick)
+		local btn = Instance.new("TextButton")
+		btn.Size = UDim2.new(0, width, 0, 22)
+		btn.Position = UDim2.new(1, -offsetRight, 0.5, -11)
+		btn.BackgroundColor3 = bgColor
+		btn.TextColor3 = Color3.fromRGB(240, 242, 245)
+		btn.Font = Enum.Font.GothamBold
+		btn.TextSize = 11
+		btn.Text = text
+		btn.Parent = header
+		local c = Instance.new("UICorner")
+		c.CornerRadius = UDim.new(0, 5)
+		c.Parent = btn
+		self.maid:GiveTask(btn.MouseButton1Click:Connect(onClick))
+		return btn
+	end
+
+	makeHeaderBtn("Copy", 44, 158, Color3.fromRGB(46, 155, 95), function()
+		if setclipboard then
+			pcall(setclipboard, table.concat(self.logs, "\n"))
+		end
+	end)
+
+	makeHeaderBtn("Clear", 46, 108, Color3.fromRGB(65, 72, 88), function()
+		self:clear()
+	end)
+
+	makeHeaderBtn("-", 24, 56, Color3.fromRGB(65, 72, 88), function()
+		self.minimized = not self.minimized
+		if self.scrollFrame then
+			self.scrollFrame.Visible = not self.minimized
+		end
+		mainFrame.Size = self.minimized and UDim2.new(0, 440, 0, 30) or self.expandedSize
+	end)
+
+	makeHeaderBtn("X", 24, 28, Color3.fromRGB(195, 60, 60), function()
+		screenGui.Enabled = false
+	end)
+
+	local scrollFrame = Instance.new("ScrollingFrame")
+	scrollFrame.Size = UDim2.new(1, -14, 1, -38)
+	scrollFrame.Position = UDim2.new(0, 7, 0, 34)
+	scrollFrame.BackgroundTransparency = 1
+	scrollFrame.BorderSizePixel = 0
+	scrollFrame.ScrollBarThickness = 4
+	scrollFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+	scrollFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	scrollFrame.Parent = mainFrame
+	self.scrollFrame = scrollFrame
+
+	local listLayout = Instance.new("UIListLayout")
+	listLayout.Padding = UDim.new(0, 2)
+	listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	listLayout.Parent = scrollFrame
+end
+
+---Clear all console lines.
+function ConsoleUI:clear()
+	table.clear(self.logs)
+	for _, lbl in ipairs(self.labels) do
+		if lbl and lbl.Parent then
+			lbl:Destroy()
+		end
+	end
+	table.clear(self.labels)
+end
+
+---Append a timestamped log line to the console.
+---@param level string
+---@param message string
+function ConsoleUI:log(level, message)
+	local formatted = string.format("[%s][%s] %s", os.date("%H:%M:%S"), level, tostring(message))
+	table.insert(self.logs, formatted)
+
+	if #self.logs > MAX_CONSOLE_LINES then
+		table.remove(self.logs, 1)
+		local oldest = table.remove(self.labels, 1)
+		if oldest and oldest.Parent then
+			oldest:Destroy()
+		end
+	end
+
+	if not (self.scrollFrame and self.scrollFrame.Parent) then
+		return
+	end
+
+	local color = CONSOLE_INFO
+	if level == "WARN" then
+		color = CONSOLE_WARN
+	elseif level == "ERROR" then
+		color = CONSOLE_ERR
+	end
+
+	local lbl = Instance.new("TextLabel")
+	lbl.Size = UDim2.new(1, -6, 0, 0)
+	lbl.AutomaticSize = Enum.AutomaticSize.Y
+	lbl.BackgroundTransparency = 1
+	lbl.TextXAlignment = Enum.TextXAlignment.Left
+	lbl.TextYAlignment = Enum.TextYAlignment.Top
+	lbl.TextWrapped = true
+	lbl.Font = Enum.Font.Code
+	lbl.TextSize = 12
+	lbl.TextColor3 = color
+	lbl.Text = formatted
+	lbl.Parent = self.scrollFrame
+	table.insert(self.labels, lbl)
+
+	task.defer(function()
+		if self.scrollFrame and self.scrollFrame.Parent then
+			self.scrollFrame.CanvasPosition = Vector2.new(0, 999999)
+		end
+	end)
+end
+
+---Log an INFO line.
+---@param message string
+function ConsoleUI:info(message)
+	self:log("INFO", message)
+end
+
+---Log a WARN line.
+---@param message string
+function ConsoleUI:warn(message)
+	self:log("WARN", message)
+end
+
+---Log an ERROR line.
+---@param message string
+function ConsoleUI:error(message)
+	self:log("ERROR", message)
+end
+
 -- Movement controller for NoClip, BodyClip, Portal Warp, and HRP tween sync.
 local Movement = {}
 Movement.__index = Movement
@@ -742,6 +1004,7 @@ function FastAttack.new(maid, config)
 	self.registerHit = nil
 	self.lastAttackTime = 0
 	self.lastRemoteRetry = 0
+	self.console = nil
 	self:loadRemotes()
 	return self
 end
@@ -914,9 +1177,21 @@ function KaitunController.new(maid, movement, questTracker, config)
 	self.currentTarget = nil
 	self.bringAnchorCFrame = nil
 	self.activeQuestInfo = nil
+	self.console = nil
+	self.lastLoggedStatus = nil
 	self.statusText = "Initializing..."
 	self.meleeStatusText = "Scanning..."
 	return self
+end
+
+---Update HUD status and emit a console log when status changes.
+---@param text string
+function KaitunController:setStatus(text)
+	self.statusText = text
+	if self.console and self.lastLoggedStatus ~= text then
+		self.lastLoggedStatus = text
+		self.console:info(text)
+	end
 end
 
 ---Expand SimulationRadius so the client retains network ownership when bringing mobs.
@@ -1374,7 +1649,7 @@ function KaitunController:start()
 						local npcCFrame = self.questTracker:findQuestNpcCFrame(questInfo.nameQuest)
 
 						if hrp and npcCFrame and (hrp.Position - npcCFrame.Position).Magnitude > NPC_INTERACT_DISTANCE then
-							self.statusText = "Going to NPC: " .. questInfo.nameQuest
+							self:setStatus("Going to NPC: " .. questInfo.nameQuest)
 							self.movement:tryPortalWarp(npcCFrame.Position)
 							self.movement:tweenTo(npcCFrame * CFrame.new(0, 5, 0))
 							task.wait(LOOP_INTERVAL)
@@ -1382,18 +1657,21 @@ function KaitunController:start()
 						end
 
 						if not npcCFrame then
-							self.statusText = "Missing NPC data: " .. questInfo.nameQuest
+							self:setStatus("Missing NPC data: " .. questInfo.nameQuest)
 							task.wait(1)
 							continue
 						end
 
-						self.statusText = "Taking Quest: " .. questInfo.mob
+						self:setStatus("Taking Quest: " .. questInfo.mob .. " (" .. questInfo.nameQuest .. " #" .. tostring(questInfo.id) .. ")")
 						self.questTracker:startQuest(questInfo)
 						task.wait(0.5)
 						if self.questTracker:isQuestFrameVisible() then
 							self.activeQuestInfo = questInfo
 						else
 							-- Server rejected StartQuest (too far / not eligible): back off before retrying.
+							if self.console then
+								self.console:warn("StartQuest did not open Quest UI for " .. questInfo.nameQuest)
+							end
 							task.wait(1)
 						end
 					end
@@ -1410,7 +1688,7 @@ function KaitunController:start()
 						self.currentTarget = target
 						self.bringAnchorCFrame = targetHrp.CFrame
 					end
-					self.statusText = "Farming: " .. target.Name
+					self:setStatus("Farming: " .. target.Name)
 					local hoverCFrame = targetHrp.CFrame * CFrame.new(0, self.config.height or DEFAULT_FARM_HEIGHT, 0)
 					self:ensureHaki()
 					self:equipMelee()
@@ -1420,7 +1698,7 @@ function KaitunController:start()
 			elseif questInfo then
 				self.currentTarget = nil
 				self.bringAnchorCFrame = nil
-				self.statusText = "Searching: " .. questInfo.mob
+				self:setStatus("Searching: " .. questInfo.mob)
 				local character = self.localPlayer.Character
 				local hrp = character and character:FindFirstChild("HumanoidRootPart")
 				local spawnCFrame = self.questTracker:findEnemySpawnCFrame(questInfo.mob, false)
@@ -1543,7 +1821,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v7  [RightShift]"
+	header.Text = "Kaitun Auto v8  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
@@ -1647,6 +1925,7 @@ local questTracker = nil
 local fastAttackController = nil
 local kaitunController = nil
 local hudController = nil
+local consoleController = nil
 
 ---Detach and clean up all active loops and connections.
 function KaitunHub.detach()
@@ -1661,6 +1940,7 @@ function KaitunHub.detach()
 	questTracker = nil
 	fastAttackController = nil
 	hudController = nil
+	consoleController = nil
 	hubMaid:DoCleaning()
 end
 
@@ -1716,6 +1996,10 @@ local function initializeScript()
 
 	shared.KaitunHub = KaitunHub
 
+	consoleController = ConsoleUI.new(hubMaid)
+	consoleController:build()
+	consoleController:info("Kaitun Auto v8 started | Sea " .. tostring(getCurrentSea()) .. " | PlaceId " .. tostring(game.PlaceId))
+
 	ensureTeamSelected(DEFAULT_CONFIG.team)
 
 	-- Prevent AFK kick during long Kaitun sessions.
@@ -1730,9 +2014,16 @@ local function initializeScript()
 
 	questTracker = QuestTracker.new()
 	fastAttackController = FastAttack.new(hubMaid, DEFAULT_CONFIG)
+	fastAttackController.console = consoleController
+	consoleController:info(string.format(
+		"Remotes | RegisterAttack=%s | RegisterHit=%s",
+		tostring(fastAttackController.registerAttack ~= nil),
+		tostring(fastAttackController.registerHit ~= nil)
+	))
 	fastAttackController:start()
 
 	kaitunController = KaitunController.new(hubMaid, movementController, questTracker, DEFAULT_CONFIG)
+	kaitunController.console = consoleController
 	if DEFAULT_CONFIG.enabled then
 		kaitunController:start()
 	end
@@ -1744,6 +2035,9 @@ end
 ---This is called when initialization errors.
 ---@param errorMessage string
 local function onInitializeError(errorMessage)
+	if consoleController then
+		consoleController:error(tostring(errorMessage))
+	end
 	warn("Failed to initialize KaitunHub.")
 	warn(errorMessage)
 	warn(debug.traceback())
