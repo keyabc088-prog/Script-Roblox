@@ -1150,10 +1150,11 @@ function FastAttack:perform()
 			return
 		end
 
-		local primaryHit = table.remove(hits, 1)
+		local primaryPart = hits[1][2]
+		local attackToken = tostring(self.localPlayer.UserId):sub(2, 4) .. tostring(coroutine.running()):sub(11, 15)
 		pcall(function()
-			self.registerAttack:FireServer(0)
-			self.registerHit:FireServer(primaryHit[2], hits)
+			self.registerAttack:FireServer()
+			self.registerHit:FireServer(primaryPart, hits, {}, attackToken)
 		end)
 		return
 	end
@@ -1867,7 +1868,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v10  [RightShift]"
+	header.Text = "Kaitun Auto v11  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
