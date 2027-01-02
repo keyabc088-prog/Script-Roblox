@@ -1033,6 +1033,8 @@ function FastAttack.new(maid, config)
 	self.localPlayer = playersService.LocalPlayer
 	self.registerAttack = nil
 	self.registerHit = nil
+	self.combatFlags = false
+	self.hitFunction = nil
 	self.hiddenRemote = nil
 	self.hiddenRemoteId = nil
 	self.netSeed = nil
@@ -1123,6 +1125,25 @@ function FastAttack:loadRemotes()
 			end
 		end
 	end
+
+	-- Load native Blox Fruits v31 _G.SendHitsToServer from PlayerScripts LocalScript.
+	pcall(function()
+		local flagsMod = modulesFolder:FindFirstChild("Flags")
+		if flagsMod then
+			local flags = safeRequire(flagsMod)
+			if type(flags) == "table" then
+				self.combatFlags = flags.COMBAT_REMOTE_THREAD == true
+			end
+		end
+		local playerScripts = self.localPlayer:FindFirstChild("PlayerScripts")
+		local localScript = playerScripts and playerScripts:FindFirstChildOfClass("LocalScript")
+		if localScript and getsenv then
+			local env = getsenv(localScript)
+			if type(env) == "table" and type(env._G) == "table" and type(env._G.SendHitsToServer) == "function" then
+				self.hitFunction = env._G.SendHitsToServer
+			end
+		end
+	end)
 end
 
 ---Pick a valid hit BasePart on an enemy model.
@@ -1214,10 +1235,20 @@ function FastAttack:perform()
 		if self.console and (now - (self.lastHitLog or 0)) >= 2 then
 			self.lastHitLog = now
 			self.console:info(string.format(
-				"FastAttack | targets=%d | hidden=%s",
+				"FastAttack | targets=%d | SendHits=%s | hidden=%s",
 				totalTargets,
+				tostring(self.combatFlags and self.hitFunction ~= nil),
 				tostring(self.hiddenRemote ~= nil and self.netSeed ~= nil)
 			))
+		end
+
+		local primaryPart = hits[1][2]
+		if self.combatFlags and self.hitFunction then
+			pcall(function()
+				self.registerAttack:FireServer(0)
+				self.hitFunction(primaryPart, hits)
+			end)
+			return
 		end
 
 		local xorKey = math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1
@@ -1228,7 +1259,7 @@ function FastAttack:perform()
 			end)
 		end
 
-		-- Fire RegisterHit with each grouped mob as primaryPart so all grouped mobs take damage together.
+		-- Fallback: fire RegisterHit with each grouped mob as primaryPart.
 		local maxBurst = math.min(totalTargets, 5)
 		for index = 1, maxBurst do
 			local targetPart = hits[index][2]
@@ -1960,7 +1991,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v15  [RightShift]"
+	header.Text = "Kaitun Auto v16  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
@@ -2137,7 +2168,7 @@ local function initializeScript()
 
 	consoleController = ConsoleUI.new(hubMaid)
 	consoleController:build()
-	consoleController:info("Kaitun Auto v15 started | Sea " .. tostring(getCurrentSea()) .. " | PlaceId " .. tostring(game.PlaceId))
+	consoleController:info("Kaitun Auto v16 started | Sea " .. tostring(getCurrentSea()) .. " | PlaceId " .. tostring(game.PlaceId))
 
 	ensureTeamSelected(DEFAULT_CONFIG.team)
 
