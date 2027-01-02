@@ -434,6 +434,7 @@ function QuestTracker.new()
 	self.guideData = nil
 	self.spawnCycleIndex = 0
 	self.lastSpawnMob = nil
+	self.acceptedQuestKey = nil
 	self:loadDependencies()
 	return self
 end
@@ -531,24 +532,32 @@ function QuestTracker:getQuestForLevel()
 	return bestQuest
 end
 
----Check whether the Quest UI is visible and matches the target mob.
----@param mobName string
+---Check whether the Quest UI is visible and matches our accepted quest (language-safe).
+---@param questInfo table
 ---@return boolean
-function QuestTracker:hasActiveQuest(mobName)
-	local playerGui = self.localPlayer:FindFirstChild("PlayerGui")
-	local mainGui = playerGui and playerGui:FindFirstChild("Main")
-	local questFrame = mainGui and mainGui:FindFirstChild("Quest")
-	if not (questFrame and questFrame.Visible) then
+function QuestTracker:hasActiveQuest(questInfo)
+	if not self:isQuestFrameVisible() then
+		self.acceptedQuestKey = nil
 		return false
 	end
 
-	local container = questFrame:FindFirstChild("Container")
-	local titleLabel = container and container:FindFirstChild("QuestTitle") and container.QuestTitle:FindFirstChild("Title")
-	if not (titleLabel and type(titleLabel.Text) == "string") then
+	local questKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
+	if self.acceptedQuestKey == questKey then
 		return true
 	end
 
-	return string.find(titleLabel.Text, mobName, 1, true) ~= nil
+	-- Fallback for English UI if the quest was already active before script startup.
+	local playerGui = self.localPlayer:FindFirstChild("PlayerGui")
+	local mainGui = playerGui and playerGui:FindFirstChild("Main")
+	local questFrame = mainGui and mainGui:FindFirstChild("Quest")
+	local container = questFrame and questFrame:FindFirstChild("Container")
+	local titleLabel = container and container:FindFirstChild("QuestTitle") and container.QuestTitle:FindFirstChild("Title")
+	if titleLabel and type(titleLabel.Text) == "string" and string.find(titleLabel.Text, questInfo.mob, 1, true) then
+		self.acceptedQuestKey = questKey
+		return true
+	end
+
+	return false
 end
 
 ---Check whether any quest is currently visible in the Quest UI.
@@ -562,6 +571,7 @@ end
 
 ---Abandon the currently active quest via CommF_ remote.
 function QuestTracker:abandonQuest()
+	self.acceptedQuestKey = nil
 	local commRemote = getCommRemote()
 	if not commRemote then
 		return
@@ -578,9 +588,12 @@ function QuestTracker:startQuest(questInfo)
 	if not (commRemote and questInfo) then
 		return
 	end
-	pcall(function()
+	local ok = pcall(function()
 		commRemote:InvokeServer("StartQuest", questInfo.nameQuest, questInfo.id)
 	end)
+	if ok then
+		self.acceptedQuestKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
+	end
 end
 
 ---Find the Quest Giver NPC CFrame from GuideModule.Data.NPCList.
@@ -1251,7 +1264,7 @@ function KaitunController:start()
 				end
 				self.lastQuestKey = questKey
 
-				if not self.questTracker:hasActiveQuest(questInfo.mob) then
+				if not self.questTracker:hasActiveQuest(questInfo) then
 					if self.questTracker:isQuestFrameVisible() then
 						self.questTracker:abandonQuest()
 						task.wait(0.25)
