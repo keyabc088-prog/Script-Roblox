@@ -855,6 +855,7 @@ function KaitunController.new(maid, movement, questTracker, config)
 	self.lastSimRadiusSet = 0
 	self.currentTarget = nil
 	self.bringAnchorCFrame = nil
+	self.activeQuestInfo = nil
 	self.statusText = "Initializing..."
 	self.meleeStatusText = "Scanning..."
 	return self
@@ -1286,38 +1287,50 @@ function KaitunController:start()
 			self:checkSeaTravel()
 			self:checkMeleeProgression()
 
-			local questInfo = self.config.autoQuest and self.questTracker:getQuestForLevel() or nil
-			local targetName = questInfo and questInfo.mob or nil
+			local questInfo = nil
+			local targetName = nil
 
-			if questInfo then
-				local questKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
-				if self.lastQuestKey and self.lastQuestKey ~= questKey then
-					self.movement:stopTween()
-				end
-				self.lastQuestKey = questKey
+			if self.config.autoQuest then
+				local questVisible = self.questTracker:isQuestFrameVisible()
 
-				if not self.questTracker:hasActiveQuest(questInfo) then
-					if self.questTracker:isQuestFrameVisible() then
-						self.questTracker:abandonQuest()
-						task.wait(0.25)
+				-- Always finish the currently active quest before switching to a new one.
+				if questVisible and self.activeQuestInfo then
+					questInfo = self.activeQuestInfo
+				elseif questVisible and not self.activeQuestInfo then
+					-- Adopt an already-open quest on startup.
+					self.activeQuestInfo = self.questTracker:getQuestForLevel()
+					questInfo = self.activeQuestInfo
+				else
+					-- Quest is finished (or none active): resolve the latest quest for current level.
+					self.activeQuestInfo = nil
+					questInfo = self.questTracker:getQuestForLevel()
+					if questInfo then
+						local questKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
+						if self.lastQuestKey and self.lastQuestKey ~= questKey then
+							self.movement:stopTween()
+						end
+						self.lastQuestKey = questKey
+
+						local character = self.localPlayer.Character
+						local hrp = character and character:FindFirstChild("HumanoidRootPart")
+						local npcCFrame = self.questTracker:findQuestNpcCFrame(questInfo.nameQuest)
+
+						if hrp and npcCFrame and (hrp.Position - npcCFrame.Position).Magnitude > NPC_INTERACT_DISTANCE then
+							self.statusText = "Going to NPC: " .. questInfo.nameQuest
+							self.movement:tryPortalWarp(npcCFrame.Position)
+							self.movement:tweenTo(npcCFrame * CFrame.new(0, 5, 0))
+							task.wait(LOOP_INTERVAL)
+							continue
+						end
+
+						self.statusText = "Taking Quest: " .. questInfo.mob
+						self.questTracker:startQuest(questInfo)
+						self.activeQuestInfo = questInfo
+						task.wait(0.5)
 					end
-
-					local character = self.localPlayer.Character
-					local hrp = character and character:FindFirstChild("HumanoidRootPart")
-					local npcCFrame = self.questTracker:findQuestNpcCFrame(questInfo.nameQuest)
-
-					if hrp and npcCFrame and (hrp.Position - npcCFrame.Position).Magnitude > NPC_INTERACT_DISTANCE then
-						self.statusText = "Going to NPC: " .. questInfo.nameQuest
-						self.movement:tryPortalWarp(npcCFrame.Position)
-						self.movement:tweenTo(npcCFrame * CFrame.new(0, 5, 0))
-						task.wait(LOOP_INTERVAL)
-						continue
-					end
-
-					self.statusText = "Taking Quest: " .. questInfo.mob
-					self.questTracker:startQuest(questInfo)
-					task.wait(0.35)
 				end
+
+				targetName = questInfo and questInfo.mob or nil
 			end
 
 			local target = self:findNearestEnemy(targetName)
@@ -1461,7 +1474,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v5  [RightShift]"
+	header.Text = "Kaitun Auto v6  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
