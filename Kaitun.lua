@@ -795,12 +795,18 @@ function FastAttack:perform()
 			return
 		end
 
-		local primaryHit = table.remove(hits, 1)
+		local primaryPart = hits[1][2]
 		pcall(function()
 			self.registerAttack:FireServer(0)
-			self.registerHit:FireServer(primaryHit[2], hits)
+			self.registerHit:FireServer(primaryPart, hits)
 		end)
+		return
 	end
+
+	-- Fallback to VirtualUser click if Net remotes are unavailable.
+	virtualUser:CaptureController()
+	virtualUser:Button1Down(Vector2.new(0, 0))
+	virtualUser:Button1Up(Vector2.new(0, 0))
 end
 
 -- KaitunController orchestrates autonomous leveling, stats, sea travel, and melee mastery.
@@ -844,6 +850,8 @@ function KaitunController.new(maid, movement, questTracker, config)
 	self.lastSeaCheck = 0
 	self.lastMeleeCheck = 0
 	self.lastSimRadiusSet = 0
+	self.currentTarget = nil
+	self.bringAnchorCFrame = nil
 	self.statusText = "Initializing..."
 	self.meleeStatusText = "Scanning..."
 	return self
@@ -1201,22 +1209,26 @@ function KaitunController:bringMobs(target)
 		return
 	end
 
-	if (hrp.Position - targetHrp.Position).Magnitude > 60 then
+	if (hrp.Position - targetHrp.Position).Magnitude > 80 then
 		return
 	end
 
 	self:setSimulationRadius()
 
-	local anchorCFrame = targetHrp.CFrame
+	if not self.bringAnchorCFrame or (self.bringAnchorCFrame.Position - targetHrp.Position).Magnitude > 80 then
+		self.bringAnchorCFrame = targetHrp.CFrame
+	end
+
+	local anchorCFrame = self.bringAnchorCFrame
 	local maxRange = self.config.bringMobRange or DEFAULT_BRING_RANGE
 	local maxCount = self.config.bringMobCount or DEFAULT_BRING_COUNT
-	local grouped = 1
+	local grouped = 0
 
 	for _, enemy in ipairs(enemiesFolder:GetChildren()) do
 		if grouped >= maxCount then
 			break
 		end
-		if enemy == target or enemy.Name ~= target.Name or enemy:FindFirstChild("Ignored") then
+		if enemy.Name ~= target.Name or enemy:FindFirstChild("Ignored") then
 			continue
 		end
 
@@ -1232,7 +1244,10 @@ function KaitunController:bringMobs(target)
 		if (enemyHrp.Position - anchorCFrame.Position).Magnitude <= maxRange then
 			enemyHrp.CanCollide = false
 			enemyHumanoid.WalkSpeed = 0
-			enemyHrp.CFrame = anchorCFrame * CFrame.new(0, math.random(0, 2), math.random(0, 2))
+			enemyHumanoid.JumpPower = 0
+			enemyHrp.CFrame = anchorCFrame
+			enemyHrp.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+			enemyHrp.AssemblyAngularVelocity = Vector3.new(0, 0, 0)
 			grouped += 1
 		end
 	end
@@ -1247,6 +1262,20 @@ function KaitunController:start()
 	self.running = true
 	self.movement.isFarming = true
 	self:redeemExpCodes()
+
+	-- Keep grouped mobs locked to the anchor on Heartbeat so they do not drift.
+	self.maid:GiveTask(runService.Heartbeat:Connect(function()
+		if not (self.running and self.config.bringMob and self.currentTarget) then
+			return
+		end
+		local targetHumanoid = self.currentTarget:FindFirstChildOfClass("Humanoid")
+		if not (self.currentTarget.Parent and targetHumanoid and targetHumanoid.Health > 0) then
+			self.currentTarget = nil
+			self.bringAnchorCFrame = nil
+			return
+		end
+		self:bringMobs(self.currentTarget)
+	end))
 
 	task.spawn(function()
 		while self.running do
@@ -1292,6 +1321,10 @@ function KaitunController:start()
 			if target then
 				local targetHrp = target:FindFirstChild("HumanoidRootPart")
 				if targetHrp then
+					if self.currentTarget ~= target then
+						self.currentTarget = target
+						self.bringAnchorCFrame = targetHrp.CFrame
+					end
 					self.statusText = "Farming: " .. target.Name
 					local hoverCFrame = targetHrp.CFrame * CFrame.new(0, self.config.height or DEFAULT_FARM_HEIGHT, 0)
 					self:ensureHaki()
@@ -1300,6 +1333,8 @@ function KaitunController:start()
 					self:bringMobs(target)
 				end
 			elseif questInfo then
+				self.currentTarget = nil
+				self.bringAnchorCFrame = nil
 				self.statusText = "Searching: " .. questInfo.mob
 				local character = self.localPlayer.Character
 				local hrp = character and character:FindFirstChild("HumanoidRootPart")
@@ -1423,7 +1458,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v2  [RightShift]"
+	header.Text = "Kaitun Auto v3  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
