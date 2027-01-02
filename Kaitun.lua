@@ -105,6 +105,7 @@ local MELEE_CHAIN = {
 
 local DEFAULT_CONFIG = {
 	enabled = true,
+	team = "Pirates",
 	autoQuest = true,
 	autoHaki = true,
 	autoStats = true,
@@ -1529,6 +1530,50 @@ function KaitunHub.detach()
 	hubMaid:DoCleaning()
 end
 
+---Automatically select Pirates or Marines if on the ChooseTeam screen.
+---@param teamName string
+local function ensureTeamSelected(teamName)
+	local localPlayer = playersService.LocalPlayer
+	if localPlayer.Team ~= nil and localPlayer.Character then
+		return
+	end
+
+	local targetTeam = (teamName == "Marines") and "Marines" or "Pirates"
+	local commRemote = getCommRemote()
+
+	for _ = 1, 10 do
+		if localPlayer.Team ~= nil and localPlayer.Character then
+			return
+		end
+
+		if commRemote then
+			pcall(function()
+				commRemote:InvokeServer("SetTeam", targetTeam)
+			end)
+		end
+
+		-- Fallback: fire ChooseTeam UI button connections if still visible.
+		pcall(function()
+			local mainGui = localPlayer:FindFirstChild("PlayerGui") and localPlayer.PlayerGui:FindFirstChild("Main")
+			local chooseTeam = mainGui and mainGui:FindFirstChild("ChooseTeam")
+			if chooseTeam and chooseTeam.Visible then
+				local btn = chooseTeam.Container[targetTeam].Frame.TextButton
+				if firesignal then
+					firesignal(btn.Activated)
+				elseif getconnections then
+					for _, conn in ipairs(getconnections(btn.Activated)) do
+						if conn.Function then
+							conn.Function()
+						end
+					end
+				end
+			end
+		end)
+
+		task.wait(0.5)
+	end
+end
+
 ---Initialize all Kaitun modules.
 local function initializeScript()
 	if shared.KaitunHub then
@@ -1536,6 +1581,8 @@ local function initializeScript()
 	end
 
 	shared.KaitunHub = KaitunHub
+
+	ensureTeamSelected(DEFAULT_CONFIG.team)
 
 	-- Prevent AFK kick during long Kaitun sessions.
 	hubMaid:GiveTask(playersService.LocalPlayer.Idled:Connect(function()
