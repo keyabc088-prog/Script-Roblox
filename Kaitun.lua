@@ -824,13 +824,42 @@ function QuestTracker:hasActiveQuest(questInfo)
 	return false
 end
 
----Check whether any quest is currently visible in the Quest UI.
+---Check whether any quest is currently active (v31 GuideData / TrackedQuestFrame / legacy Main.Quest).
 ---@return boolean
 function QuestTracker:isQuestFrameVisible()
+	-- 1. Check Blox Fruits v31 GuideData.Data.QuestData (language-independent).
+	local guideModule = replicatedStorage:FindFirstChild("GuideModule")
+	local guideDataMod = guideModule and guideModule:FindFirstChild("GuideData")
+	if guideDataMod then
+		local gd = safeRequire(guideDataMod)
+		if type(gd) == "table" and type(gd.Data) == "table" and type(gd.Data.QuestData) == "table" then
+			local info = gd.Data.QuestData.Info
+			if type(info) == "table" and info.Name then
+				return true
+			end
+		end
+	end
+
+	-- 2. Check Blox Fruits v31 TrackedQuestFrame UI.
 	local playerGui = self.localPlayer:FindFirstChild("PlayerGui")
-	local mainGui = playerGui and playerGui:FindFirstChild("Main")
-	local questFrame = mainGui and mainGui:FindFirstChild("Quest")
-	return questFrame ~= nil and questFrame.Visible == true
+	if playerGui then
+		local tracked = playerGui:FindFirstChild("TrackedQuestFrame")
+		if tracked and tracked.Enabled then
+			local frame = tracked:FindFirstChild("Frame")
+			if frame and frame.Visible then
+				return true
+			end
+		end
+
+		-- 3. Legacy Main.Quest UI fallback.
+		local mainGui = playerGui:FindFirstChild("Main")
+		local questFrame = mainGui and mainGui:FindFirstChild("Quest")
+		if questFrame and questFrame.Visible == true then
+			return true
+		end
+	end
+
+	return false
 end
 
 ---Abandon the currently active quest via CommF_ remote.
@@ -1838,7 +1867,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v9  [RightShift]"
+	header.Text = "Kaitun Auto v10  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
