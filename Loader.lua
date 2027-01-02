@@ -95,8 +95,9 @@ local function runLoader()
 	currentStage = "2_FetchSource"
 	local source, origin = tryReadLocal()
 	if not source then
-		source = fetchRemoteSource(REMOTE_URL)
-		origin = "remote:" .. REMOTE_URL
+		local cacheBustedUrl = REMOTE_URL .. "?v=" .. tostring(os.time())
+		source = fetchRemoteSource(cacheBustedUrl)
+		origin = "remote:" .. cacheBustedUrl
 	end
 
 	currentStage = "3_Compile(" .. origin .. ")"

@@ -1402,6 +1402,7 @@ end
 function KaitunHUD:build()
 	local screenGui = Instance.new("ScreenGui")
 	screenGui.Name = "KaitunHUD"
+	screenGui.AutoLocalize = false
 	screenGui.ResetOnSpawn = false
 	screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 	mountGui(screenGui)
@@ -1422,7 +1423,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto  [RightShift]"
+	header.Text = "Kaitun Auto v2  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
