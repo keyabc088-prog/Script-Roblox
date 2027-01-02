@@ -435,6 +435,7 @@ function QuestTracker.new()
 	self.spawnCycleIndex = 0
 	self.lastSpawnMob = nil
 	self.acceptedQuestKey = nil
+	self.lastQuestStart = 0
 	self:loadDependencies()
 	return self
 end
@@ -536,12 +537,18 @@ end
 ---@param questInfo table
 ---@return boolean
 function QuestTracker:hasActiveQuest(questInfo)
+	local questKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
+
+	-- Cooldown guard so we never loop StartQuest at the NPC.
+	if self.acceptedQuestKey == questKey and (os.clock() - self.lastQuestStart) < 5 then
+		return true
+	end
+
 	if not self:isQuestFrameVisible() then
 		self.acceptedQuestKey = nil
 		return false
 	end
 
-	local questKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
 	if self.acceptedQuestKey == questKey then
 		return true
 	end
@@ -593,6 +600,7 @@ function QuestTracker:startQuest(questInfo)
 	end)
 	if ok then
 		self.acceptedQuestKey = questInfo.nameQuest .. "_" .. tostring(questInfo.id)
+		self.lastQuestStart = os.clock()
 	end
 end
 
@@ -1458,7 +1466,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v3  [RightShift]"
+	header.Text = "Kaitun Auto v4  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
