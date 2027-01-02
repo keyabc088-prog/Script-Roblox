@@ -112,6 +112,7 @@ local DEFAULT_CONFIG = {
 	autoRedeemCodes = true,
 	autoMeleeProgression = true,
 	autoSeaTravel = true,
+	boostFps = true,
 	bringMob = true,
 	bringMobRange = DEFAULT_BRING_RANGE,
 	bringMobCount = DEFAULT_BRING_COUNT,
@@ -126,6 +127,7 @@ local DEFAULT_CONFIG = {
 -- Services.
 local playersService = game:GetService("Players")
 local coreGui = game:GetService("CoreGui")
+local lightingService = game:GetService("Lighting")
 local replicatedStorage = game:GetService("ReplicatedStorage")
 local runService = game:GetService("RunService")
 local tweenService = game:GetService("TweenService")
@@ -482,6 +484,7 @@ function Movement.new(maid)
 	self.localPlayer = playersService.LocalPlayer
 	self.activeTween = nil
 	self.tweenProxy = nil
+	self.lastTweenTarget = nil
 	self.isFarming = false
 	self.noclipEnabled = false
 	self.cachedParts = {}
@@ -541,6 +544,7 @@ function Movement:stopTween()
 		self.tweenProxy:Destroy()
 		self.tweenProxy = nil
 	end
+	self.lastTweenTarget = nil
 end
 
 ---Start the Heartbeat/Stepped loops for noclip, BodyClip, and HRP sync.
@@ -660,10 +664,20 @@ function Movement:tweenTo(targetCFrame)
 		self.tweenProxy = proxy
 	end
 
+	-- Avoid cancelling and recreating tweens every 0.1s when target barely moved.
+	if self.activeTween
+		and self.activeTween.PlaybackState == Enum.PlaybackState.Playing
+		and self.lastTweenTarget
+		and (self.lastTweenTarget - targetCFrame.Position).Magnitude < 4
+	then
+		return
+	end
+
 	if self.activeTween then
 		self.activeTween:Cancel()
 	end
 
+	self.lastTweenTarget = targetCFrame.Position
 	local duration = distance / math.max(self.tweenSpeed, 1)
 	local tweenInfo = TweenInfo.new(duration, Enum.EasingStyle.Linear)
 	self.activeTween = tweenService:Create(self.tweenProxy, tweenInfo, { CFrame = targetCFrame })
@@ -1225,42 +1239,14 @@ function FastAttack:perform()
 			))
 		end
 
-		local primaryPart = hits[1][2]
-		if self.combatFlags and self.hitFunction then
+		-- Single clean attack call per tick to keep network traffic and FPS smooth.
+		local primaryEntry = table.remove(hits, 1)
+		local primaryPart = primaryEntry and primaryEntry[2]
+		if primaryPart then
 			pcall(function()
 				self.registerAttack:FireServer(0)
-				self.hitFunction(primaryPart, hits)
+				self.registerHit:FireServer(primaryPart, hits)
 			end)
-			return
-		end
-
-		local xorKey = math.floor(workspace:GetServerTimeNow() / 10 % 10) + 1
-		local encodedName = nil
-		if self.hiddenRemote and self.hiddenRemoteId and self.netSeed then
-			encodedName = string.gsub("RE/RegisterHit", ".", function(ch)
-				return string.char(bit32.bxor(string.byte(ch), xorKey))
-			end)
-		end
-
-		-- Fallback: fire RegisterHit with each grouped mob as primaryPart.
-		local maxBurst = math.min(totalTargets, 5)
-		for index = 1, maxBurst do
-			local targetPart = hits[index][2]
-			pcall(function()
-				self.registerAttack:FireServer(0)
-				self.registerHit:FireServer(targetPart, hits)
-			end)
-
-			if encodedName then
-				pcall(function()
-					self.hiddenRemote:FireServer(
-						encodedName,
-						bit32.bxor(self.hiddenRemoteId + 909090, self.netSeed * 2),
-						targetPart,
-						hits
-					)
-				end)
-			end
 		end
 		return
 	end
@@ -1974,7 +1960,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v17  [RightShift]"
+	header.Text = "Kaitun Auto v18  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
@@ -2141,6 +2127,51 @@ local function ensureTeamSelected(teamName)
 	end
 end
 
+---Apply lightweight Boost FPS settings and suppress newly spawned particles.
+---@param maid table
+local function applyBoostFps(maid)
+	pcall(function()
+		lightingService.GlobalShadows = false
+		lightingService.FogEnd = 9000000000
+		if sethiddenproperty then
+			sethiddenproperty(lightingService, "Technology", 2)
+		end
+		for _, effect in ipairs(lightingService:GetChildren()) do
+			if effect:IsA("PostEffect") then
+				effect.Enabled = false
+			end
+		end
+	end)
+
+	pcall(function()
+		local terrain = workspace:FindFirstChildOfClass("Terrain")
+		if terrain then
+			terrain.WaterWaveSize = 0
+			terrain.WaterWaveSpeed = 0
+			terrain.WaterReflectance = 0
+			terrain.WaterTransparency = 0
+		end
+	end)
+
+	local function stripEffect(obj)
+		if obj:IsA("ParticleEmitter") or obj:IsA("Trail") or obj:IsA("Beam") then
+			if obj.Parent and obj.Parent.Name ~= "RelicFire" then
+				obj.Enabled = false
+			end
+		elseif obj:IsA("Fire") or obj:IsA("Smoke") or obj:IsA("Sparkles") then
+			obj.Enabled = false
+		end
+	end
+
+	task.spawn(function()
+		for _, desc in ipairs(workspace:GetDescendants()) do
+			stripEffect(desc)
+		end
+	end)
+
+	maid:GiveTask(workspace.DescendantAdded:Connect(stripEffect))
+end
+
 ---Initialize all Kaitun modules.
 local function initializeScript()
 	if shared.KaitunHub then
@@ -2151,7 +2182,12 @@ local function initializeScript()
 
 	consoleController = ConsoleUI.new(hubMaid)
 	consoleController:build()
-	consoleController:info("Kaitun Auto v17 started | Sea " .. tostring(getCurrentSea()) .. " | PlaceId " .. tostring(game.PlaceId))
+	consoleController:info("Kaitun Auto v18 started | Sea " .. tostring(getCurrentSea()) .. " | PlaceId " .. tostring(game.PlaceId))
+
+	if DEFAULT_CONFIG.boostFps then
+		applyBoostFps(hubMaid)
+		consoleController:info("Boost FPS applied")
+	end
 
 	ensureTeamSelected(DEFAULT_CONFIG.team)
 
