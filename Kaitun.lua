@@ -18,7 +18,7 @@ local DEFAULT_FARM_RANGE = 500
 local DEFAULT_FARM_HEIGHT = 25
 local DEFAULT_BRING_RANGE = 250
 local DEFAULT_BRING_COUNT = 4
-local DEFAULT_ATTACK_RANGE = 65
+local DEFAULT_ATTACK_RANGE = 80
 local DEFAULT_ATTACK_DELAY = 0.05
 local LOOP_INTERVAL = 0.1
 local NPC_INTERACT_DISTANCE = 50
@@ -663,12 +663,13 @@ local FastAttack = {}
 FastAttack.__index = FastAttack
 
 local HIT_PART_PRIORITY = {
-	"HumanoidRootPart",
 	"Head",
 	"UpperTorso",
 	"LowerTorso",
 	"RightUpperArm",
-	"LeftUpperArm"
+	"LeftUpperArm",
+	"RightLowerArm",
+	"LeftLowerArm"
 }
 
 ---Create a new FastAttack controller.
@@ -798,10 +799,10 @@ function FastAttack:perform()
 			return
 		end
 
-		local primaryPart = hits[1][2]
+		local primaryHit = table.remove(hits, 1)
 		pcall(function()
 			self.registerAttack:FireServer(0)
-			self.registerHit:FireServer(primaryPart, hits)
+			self.registerHit:FireServer(primaryHit[2], hits)
 		end)
 		return
 	end
@@ -1474,7 +1475,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v6  [RightShift]"
+	header.Text = "Kaitun Auto v7  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
