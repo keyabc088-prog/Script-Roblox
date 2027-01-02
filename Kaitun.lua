@@ -21,7 +21,7 @@ local DEFAULT_BRING_COUNT = 4
 local DEFAULT_ATTACK_RANGE = 65
 local DEFAULT_ATTACK_DELAY = 0.05
 local LOOP_INTERVAL = 0.1
-local NPC_INTERACT_DISTANCE = 15
+local NPC_INTERACT_DISTANCE = 50
 local PORTAL_MIN_SAVINGS = 1000
 local TARGET_STYLE_MASTERY = 400
 local MAX_STAT_LEVEL = 2600
@@ -549,18 +549,13 @@ function QuestTracker:hasActiveQuest(questInfo)
 		return false
 	end
 
-	if self.acceptedQuestKey == questKey then
+	-- If a quest is already open on startup (any UI language), treat it as active instead of looping AbandonQuest.
+	if self.acceptedQuestKey == nil then
+		self.acceptedQuestKey = questKey
 		return true
 	end
 
-	-- Fallback for English UI if the quest was already active before script startup.
-	local playerGui = self.localPlayer:FindFirstChild("PlayerGui")
-	local mainGui = playerGui and playerGui:FindFirstChild("Main")
-	local questFrame = mainGui and mainGui:FindFirstChild("Quest")
-	local container = questFrame and questFrame:FindFirstChild("Container")
-	local titleLabel = container and container:FindFirstChild("QuestTitle") and container.QuestTitle:FindFirstChild("Title")
-	if titleLabel and type(titleLabel.Text) == "string" and string.find(titleLabel.Text, questInfo.mob, 1, true) then
-		self.acceptedQuestKey = questKey
+	if self.acceptedQuestKey == questKey then
 		return true
 	end
 
@@ -1466,7 +1461,7 @@ function KaitunHUD:build()
 	header.TextColor3 = COLOR_TEXT
 	header.Font = Enum.Font.GothamBold
 	header.TextSize = 14
-	header.Text = "Kaitun Auto v4  [RightShift]"
+	header.Text = "Kaitun Auto v5  [RightShift]"
 	header.Parent = mainFrame
 	applyCorner(header, 8)
 
